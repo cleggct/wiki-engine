@@ -53,14 +53,16 @@ def file_hash(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 def llm_call(system: str, user: str, allowed_tools: str = "") -> str:
-    """
-    Call the claude CLI. The system prompt is passed as the -p argument;
-    the user content is piped via stdin. Returns the response text.
-    """
-    cmd = ["claude", "-p", system, "--output-format", "json"]
+    """Call the claude CLI. User message is piped via stdin. Returns the response text."""
+    cmd = [
+        "claude", "--print",
+        "--system-prompt", system,
+        "--output-format", "json",
+    ]
     if allowed_tools:
         cmd.extend(["--allowedTools", allowed_tools])
     result = subprocess.run(cmd, input=user, capture_output=True, text=True)
     if result.returncode != 0:
-        sys.exit(f"claude CLI error:\n{result.stderr}")
+        detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
+        sys.exit(f"claude CLI error:\n{detail}")
     return json.loads(result.stdout)["result"]

@@ -15,8 +15,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-import fitz  # pymupdf
-import pdfplumber
+import pymupdf as fitz
 
 REPO_ROOT = Path(__file__).parent.parent
 
@@ -28,32 +27,6 @@ from scripts.common import (
     load_prompt,
     save_index,
 )
-
-
-# ---------------------------------------------------------------------------
-# Text extraction
-# ---------------------------------------------------------------------------
-
-def extract_text(path: Path) -> str:
-    suffix = path.suffix.lower()
-    if suffix in (".md", ".txt"):
-        return path.read_text(errors="replace")
-    if suffix == ".pdf":
-        return _extract_pdf_text(path)
-    print(f"  [skip] unsupported format: {path.name}", file=sys.stderr)
-    return ""
-
-
-def _extract_pdf_text(path: Path) -> str:
-    try:
-        doc = fitz.open(str(path))
-        text = "\n\n".join(page.get_text() for page in doc).strip()
-        if text:
-            return text
-    except Exception as e:
-        print(f"  [warn] pymupdf failed ({e}), trying pdfplumber", file=sys.stderr)
-    with pdfplumber.open(path) as pdf:
-        return "\n\n".join(page.extract_text() or "" for page in pdf.pages).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -139,11 +112,7 @@ def _words_around(text: str, pos: int, n: int) -> str:
 
 def ingest_source(system_prompt: str, source_path: Path,
                   existing_notes: list[str]) -> list[dict]:
-    """Extract atomic notes from a source document's text."""
-    text = extract_text(source_path)
-    if not text:
-        return []
-
+    """Ask claude to read the source file and return atomic notes as JSON."""
     existing_section = ""
     if existing_notes:
         existing_section = (
@@ -152,12 +121,12 @@ def ingest_source(system_prompt: str, source_path: Path,
         )
 
     user = (
-        f"Source file: {source_path.name}\n\n"
-        f"{text}"
+        f"Source file: {source_path}\n\n"
+        f"Read that file and extract atomic notes from it."
         f"{existing_section}"
     )
 
-    raw = llm_call(system_prompt, user)
+    raw = llm_call(system_prompt, user, allowed_tools="Read")
     return _parse_notes_json(raw, source_path)
 
 
@@ -222,15 +191,10 @@ def update_meta_notes(meta_dir: Path, new_note_names: list[str], config: dict) -
     )
 
     raw = llm_call(system_prompt, user)
-    raw = _strip_fences(raw)
-
     try:
-        meta_notes = json.loads(raw)
-    except json.JSONDecodeError as e:
+        meta_notes = _extract_json_array(raw)
+    except (ValueError, json.JSONDecodeError) as e:
         print(f"  [warn] failed to parse meta note response: {e}", file=sys.stderr)
-        return
-
-    if not isinstance(meta_notes, list):
         return
 
     meta_dir.mkdir(parents=True, exist_ok=True)
@@ -248,27 +212,46 @@ def update_meta_notes(meta_dir: Path, new_note_names: list[str], config: dict) -
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _strip_fences(text: str) -> str:
+def _extract_json_array(text: str) -> list:
+    """Extract a JSON array from a response that may contain preamble or code fences."""
     text = text.strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[1]
-        if text.endswith("```"):
-            text = text[: text.rfind("```")]
-    return text
+
+    # Direct parse
+    try:
+        result = json.loads(text)
+        if isinstance(result, list):
+            return result
+    except json.JSONDecodeError:
+        pass
+
+    # JSON inside a code fence (```json ... ``` or ``` ... ```)
+    match = re.search(r'```(?:json)?\s*\n?([\s\S]*?)\n?```', text)
+    if match:
+        try:
+            result = json.loads(match.group(1).strip())
+            if isinstance(result, list):
+                return result
+        except json.JSONDecodeError:
+            pass
+
+    # JSON array starting anywhere in the text
+    start = text.find('[')
+    if start != -1:
+        try:
+            return json.loads(text[start:])
+        except json.JSONDecodeError:
+            pass
+
+    raise ValueError("No JSON array found in response")
 
 
 def _parse_notes_json(raw: str, source_path: Path) -> list[dict]:
-    raw = _strip_fences(raw)
     try:
-        notes = json.loads(raw)
-    except json.JSONDecodeError as e:
+        return _extract_json_array(raw)
+    except (ValueError, json.JSONDecodeError) as e:
         print(f"  [error] JSON parse failed: {e}", file=sys.stderr)
         print(f"  Response preview: {raw[:200]}", file=sys.stderr)
         return []
-    if not isinstance(notes, list):
-        print("  [error] LLM response is not a JSON array", file=sys.stderr)
-        return []
-    return notes
 
 
 # ---------------------------------------------------------------------------

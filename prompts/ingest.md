@@ -23,12 +23,11 @@ given an image path. Include an `image` field in the frontmatter pointing to
 the image path. Describe what the figure shows and why it matters; do not just
 caption it. The surrounding text context is provided to help you interpret it.
 
-Respond with a JSON array. Each element:
+Respond with a JSON array and nothing else — no preamble, no explanation, no code fences.
+Each element:
 {
   "filename": "kebab-case-title.md",
   "title": "Human readable title",
   "tags": ["tag1", "tag2"],
   "content": "full markdown content of the note including frontmatter"
 }
-
-Respond with JSON only. No preamble.
