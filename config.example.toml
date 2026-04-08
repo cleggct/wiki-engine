@@ -1,0 +1,10 @@
+[wiki]
+topic = "sparse voxel octrees"
+description = "Research notes on SVO rendering, WebGL, and real-time voxel graphics"
+
+[paths]
+raw = "raw"
+notes = "wiki/notes"
+meta = "wiki/meta"
+output = "wiki/output"
+index = ".index.json"

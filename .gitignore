@@ -1,0 +1,6 @@
+config.toml
+raw/
+wiki/
+.index.json
+.venv/
+__pycache__/
